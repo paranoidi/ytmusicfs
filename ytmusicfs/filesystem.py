@@ -1505,15 +1505,18 @@ class YouTubeMusicFS(Operations):
         # Invalidate hot metadata
         self._invalidate_hot_paths([path])
 
-        # Remove from hot directory entries
+        # Remove from hot directory entries so readdir reflects the change immediately
         parent_dir = f"/playlists/{playlist_name}"
         with self.hot_metadata_lock:
             entries = self.hot_dir_entries.get(parent_dir)
             if entries is not None and filename in entries:
                 entries.remove(filename)
 
-        # Clear refresh metadata so next readdir re-fetches
-        self.cache.clear_cache_trigger(f"{parent_dir}_processed")
+        # Invalidate persistent cache so next readdir re-fetches fresh content
+        self.cache.delete(f"{parent_dir}_processed")
+        self.cache.set_refresh_metadata(f"{parent_dir}_processed", 0.0, "stale")
+        self.cache.delete(f"{parent_dir}_listing_with_attrs")
+        self.cache.directory_listings_cache.pop(parent_dir, None)
 
         self.logger.info(
             f"Removed {filename} from playlist {playlist_name} ({playlist_id})"
