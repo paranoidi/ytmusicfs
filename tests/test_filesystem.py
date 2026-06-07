@@ -758,6 +758,8 @@ class TestYouTubeMusicFS(unittest.TestCase):
         """Successful playlist deletion via rmdir."""
         path = "/playlists/Chill"
         self.fs.hot_dir_entries[path] = []
+        self.fs.hot_dir_entries["/playlists"] = ["Chill", "Other Mix"]
+        self.mock_fetcher.PLAYLIST_REGISTRY_CACHE_KEY = "playlist_registry_entries"
         self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_CHILL"
         self.mock_client.delete_playlist.return_value = {}
 
@@ -768,6 +770,13 @@ class TestYouTubeMusicFS(unittest.TestCase):
             "Chill", "playlist"
         )
         self.mock_client.delete_playlist.assert_called_once_with("PL_CHILL")
+        # Verify parent listing no longer contains deleted playlist
+        self.assertNotIn("Chill", self.fs.hot_dir_entries["/playlists"])
+        self.assertNotIn(path, self.fs.hot_dir_entries)
+        self.assertNotIn(path, self.fs.hot_attrs_by_path)
+        # Verify persistent cache invalidated
+        self.mock_cache.delete.assert_any_call("playlist_registry_entries")
+        self.mock_cache.delete.assert_any_call("/playlists_listing_with_attrs")
 
     def test_rmdir_api_error(self):
         """rmdir raises EIO when API call fails."""

@@ -1472,16 +1472,24 @@ class YouTubeMusicFS(Operations):
             self.logger.error(f"Failed to delete playlist {playlist_name}: {exc}")
             raise OSError(errno.EIO, str(exc)) from exc
 
-        # Remove from hot metadata
-        self._invalidate_hot_paths([])
+        # Remove from hot metadata — both the path itself and its parent listing
         with self.hot_metadata_lock:
             self.hot_dir_entries.pop(path, None)
             self.hot_attrs_by_path.pop(path, None)
+            # Also remove from the parent /playlists listing
+            parent_listing = self.hot_dir_entries.get("/playlists")
+            if parent_listing is not None and playlist_name in parent_listing:
+                parent_listing.remove(playlist_name)
 
         # Force playlist registry refresh on next access
         self.cache.delete(self.fetcher.PLAYLIST_REGISTRY_CACHE_KEY)
         self.cache.set_refresh_metadata("playlist_registry", 0.0, "stale")
         self.fetcher.PLAYLIST_REGISTRY.clear()
+
+        # Also clear the cached /playlists directory listing so the deleted
+        # playlist name isn't served from cache on the next readdir.
+        self.cache.delete("/playlists_listing_with_attrs")
+        self.cache.directory_listings_cache.pop("/playlists", None)
 
         self.logger.info(f"Deleted playlist {playlist_name} ({playlist_id})")
         return 0
