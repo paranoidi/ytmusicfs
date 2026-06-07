@@ -767,7 +767,20 @@ class YouTubeMusicFS(Operations):
             self._record_elapsed("getattr_total_ms", start_time)
             return hot_attrs
 
-        cached_attrs = self.cache.get_file_attrs_from_parent_dir(path)
+        # Validate cached attrs for playlist/album paths against the registry.
+        # The persistent cache can contain stale entries from sessions where
+        # a playlist was created but later deleted, or from buggy code that
+        # left entries in the SQLite cache.  If the registry disagrees with
+        # the cache, ignore the cache and fall through to CASE 4.
+        _registry_listing = None
+        if path.count("/") == 2 and path.split("/")[1] in ("playlists", "albums"):
+            _parts = path.split("/")
+            _cat = "playlist" if _parts[1] == "playlists" else "album"
+            if self.fetcher.get_playlist_id_from_name(_parts[2], _cat) is not None:
+                _registry_listing = self.cache.get_file_attrs_from_parent_dir(path)
+        else:
+            _registry_listing = self.cache.get_file_attrs_from_parent_dir(path)
+        cached_attrs = _registry_listing
         if cached_attrs:
             self._apply_real_audio_size(path, cached_attrs)
             self._record_stat("getattr_fallbacks")
