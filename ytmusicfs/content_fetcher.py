@@ -317,7 +317,7 @@ class ContentFetcher:
         # Stash setVideoIds unconditionally so unlink/rename can resolve them
         # even when content was served from cache (_fetch_playlist_tracks
         # would not have been called in that case).
-        if not path.startswith("/albums/"):
+        if playlist_id and not path.startswith("/albums/"):
             self._stash_set_video_ids(playlist_id)
 
         # Return just the filenames
