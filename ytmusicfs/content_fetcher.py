@@ -460,9 +460,7 @@ class ContentFetcher:
 
         tracks = result.get("tracks") if isinstance(result, dict) else None
         if not isinstance(tracks, list):
-            self.logger.debug(
-                "No tracks in get_playlist response for %s", playlist_id
-            )
+            self.logger.debug("No tracks in get_playlist response for %s", playlist_id)
             return
 
         stashed = 0

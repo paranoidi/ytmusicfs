@@ -834,9 +834,7 @@ class TestContentFetcher(unittest.TestCase):
 
         self.assertEqual(len(result), 1)
         self.client.get_playlist.assert_called_once_with("PL123")
-        self.cache.set_set_video_id.assert_called_once_with(
-            "PL123", "vid1", "set_abc"
-        )
+        self.cache.set_set_video_id.assert_called_once_with("PL123", "vid1", "set_abc")
 
     def test_get_playlist_id_from_name(self):
         """Test retrieving playlist ID from its name."""

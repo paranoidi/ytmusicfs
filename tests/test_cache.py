@@ -154,9 +154,6 @@ class TestCacheManager(unittest.TestCase):
             ]
         )
 
-    def test_set_and_get(self):
-        """Test setting and getting a value in the cache."""
-
     def test_record_cache_trigger(self):
         """Recording a cache trigger should write a file."""
         before = time.time()
@@ -238,26 +235,6 @@ class TestCacheManager(unittest.TestCase):
 
         self.assertFalse(audio_dir.exists())
         self.assertFalse(ranges_dir.exists())
-
-        # Test data
-        key = "test_key"
-        value = {"name": "Test Value", "id": 123}
-
-        # Configure mock
-        self.cache.get.return_value = value
-
-        # Set the value (using the mock)
-        self.cache.set(key, value)
-
-        # Get the value (using the mock)
-        result = self.cache.get(key)
-
-        # Verify result
-        self.assertEqual(result, value)
-
-        # Verify the mock was called correctly
-        self.cache.set.assert_called_once_with(key, value)
-        self.cache.get.assert_called_once_with(key)
 
     def test_set_and_get_batch(self):
         """Test setting and getting multiple values in the cache."""

@@ -1440,6 +1440,86 @@ class YouTubeMusicFS(Operations):
         self.logger.warning(f"rmdir not supported: {path}")
         raise OSError(errno.EPERM, "Directory removal not supported")
 
+    def unlink(self, path: str) -> int:
+        """Remove a track file from a user-owned playlist.
+
+        Args:
+            path: The file path to remove
+
+        Returns:
+            0 on success
+
+        Raises:
+            FuseOSError: EPERM for invalid paths, ENOENT for missing files,
+                         EIO for API failures
+        """
+        self.logger.debug(f"unlink: {path}")
+
+        # Only allow unlink under /playlists/*/*.m4a
+        parts = path.strip("/").split("/")
+        if len(parts) != 3 or parts[0] != "playlists" or not parts[2].endswith(".m4a"):
+            self.logger.warning(
+                f"unlink not permitted for path outside /playlists/*/*.m4a: {path}"
+            )
+            raise FuseOSError(errno.EPERM)
+
+        playlist_name = parts[1]
+        filename = parts[2]
+
+        # Resolve playlist ID
+        playlist_id = self.fetcher.get_playlist_id_from_name(playlist_name, "playlist")
+        if playlist_id is None:
+            self.logger.error(f"Playlist not found: {playlist_name}")
+            raise FuseOSError(errno.ENOENT)
+
+        # Resolve video ID
+        video_id = self._get_hot_video_id(path)
+        if video_id is None:
+            try:
+                video_id = self._resolve_video_id(path)
+            except (OSError, FuseOSError):
+                self.logger.error(f"Could not resolve video ID for {path}")
+                raise FuseOSError(errno.ENOENT) from None
+
+        if video_id is None:
+            self.logger.error(f"Could not resolve video ID for {path}")
+            raise FuseOSError(errno.ENOENT)
+
+        # Get setVideoId — must exist for user-owned playlists
+        set_video_id = self.cache.get_set_video_id(playlist_id, video_id)
+        if set_video_id is None:
+            self.logger.warning(
+                f"No setVideoId for {path} — playlist not user-owned or not cached"
+            )
+            raise FuseOSError(errno.EPERM)
+
+        # Execute removal via API
+        try:
+            self.client.remove_playlist_items(
+                playlist_id, [{"videoId": video_id, "setVideoId": set_video_id}]
+            )
+        except Exception as exc:
+            self.logger.error(f"Failed to remove {path} from playlist: {exc}")
+            raise FuseOSError(errno.EIO) from exc
+
+        # Invalidate hot metadata
+        self._invalidate_hot_paths([path])
+
+        # Remove from hot directory entries
+        parent_dir = f"/playlists/{playlist_name}"
+        with self.hot_metadata_lock:
+            entries = self.hot_dir_entries.get(parent_dir)
+            if entries is not None and filename in entries:
+                entries.remove(filename)
+
+        # Clear refresh metadata so next readdir re-fetches
+        self.cache.clear_cache_trigger(f"{parent_dir}_processed")
+
+        self.logger.info(
+            f"Removed {filename} from playlist {playlist_name} ({playlist_id})"
+        )
+        return 0
+
     def init(self, path: str) -> None:
         """Start post-mount background work after FUSE daemonization."""
         self._check_repair_notifications()

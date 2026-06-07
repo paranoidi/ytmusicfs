@@ -716,6 +716,115 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.assertEqual(self.fs.hot_video_ids_by_path[path], "new")
         self.assertEqual(self.fs.hot_attrs_by_path[path]["videoId"], "new")
 
+    def test_unlink_album_rejected(self):
+        """Test that unlink raises EPERM for album paths."""
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.unlink("/albums/My Album/song.m4a")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_unlink_liked_songs_rejected(self):
+        """Test that unlink raises EPERM for liked_songs paths."""
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.unlink("/liked_songs/song.m4a")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_unlink_root_rejected(self):
+        """Test that unlink raises EPERM for non-playlist paths."""
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.unlink("/some_file")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_unlink_metadata_path_rejected(self):
+        """Test that unlink raises EPERM for metadata paths."""
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.unlink("/.ytmusicfs/status.json")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_unlink_non_m4a_rejected(self):
+        """Test that unlink raises EPERM for non-m4a files in playlists."""
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.unlink("/playlists/My Mix/song.txt")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_unlink_missing_playlist(self):
+        """Test that unlink raises ENOENT when playlist is not found."""
+        self.mock_fetcher.get_playlist_id_from_name.return_value = None
+
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.unlink("/playlists/Nonexistent Mix/track.m4a")
+        self.assertEqual(cm.exception.errno, errno.ENOENT)
+        self.mock_fetcher.get_playlist_id_from_name.assert_called_once_with(
+            "Nonexistent Mix", "playlist"
+        )
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_unlink_non_owned_playlist(self):
+        """Test that unlink raises EPERM when setVideoId is missing."""
+        self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_123"
+        with patch.object(
+            YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
+        ):
+            self.mock_cache.get_set_video_id.return_value = None
+
+            with self.assertRaises(FuseOSError) as cm:
+                self.fs.unlink("/playlists/My Mix/track.m4a")
+            self.assertEqual(cm.exception.errno, errno.EPERM)
+            self.mock_cache.get_set_video_id.assert_called_once_with(
+                "PL_123", "video_xyz"
+            )
+            self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_unlink_success(self):
+        """Test successful track removal from a user-owned playlist."""
+        playlist_path = "/playlists/My Mix"
+        file_path = f"{playlist_path}/track.m4a"
+
+        self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_123"
+        self.fs.hot_dir_entries[playlist_path] = ["track.m4a", "other.m4a"]
+        self.fs.hot_attrs_by_path[file_path] = {"st_size": 100}
+        self.fs.hot_video_ids_by_path[file_path] = "video_xyz"
+
+        with patch.object(
+            YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
+        ):
+            self.mock_cache.get_set_video_id.return_value = "setVideo_abc"
+            self.mock_client.remove_playlist_items.return_value = {}
+
+            result = self.fs.unlink(file_path)
+
+        self.assertEqual(result, 0)
+        self.mock_fetcher.get_playlist_id_from_name.assert_called_once_with(
+            "My Mix", "playlist"
+        )
+        self.mock_cache.get_set_video_id.assert_called_once_with("PL_123", "video_xyz")
+        self.mock_client.remove_playlist_items.assert_called_once_with(
+            "PL_123", [{"videoId": "video_xyz", "setVideoId": "setVideo_abc"}]
+        )
+        self.assertNotIn("track.m4a", self.fs.hot_dir_entries[playlist_path])
+        self.assertNotIn(file_path, self.fs.hot_attrs_by_path)
+        self.assertNotIn(file_path, self.fs.hot_video_ids_by_path)
+
+    def test_unlink_api_error(self):
+        """Test that unlink raises EIO when the API call fails."""
+        self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_123"
+        self.fs.hot_dir_entries["/playlists/My Mix"] = ["track.m4a", "other.m4a"]
+
+        with patch.object(
+            YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
+        ):
+            self.mock_cache.get_set_video_id.return_value = "setVideo_abc"
+            self.mock_client.remove_playlist_items.side_effect = Exception("API error")
+
+            with self.assertRaises(FuseOSError) as cm:
+                self.fs.unlink("/playlists/My Mix/track.m4a")
+
+            self.assertEqual(cm.exception.errno, errno.EIO)
+
 
 if __name__ == "__main__":
     unittest.main()

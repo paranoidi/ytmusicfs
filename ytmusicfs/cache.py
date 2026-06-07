@@ -564,7 +564,7 @@ class CacheManager:
 
                 # Only commit every 50 writes or if it's a critical path
                 if (
-                    key.startswith(("valid_", "unavailable:"))
+                    key.startswith(("valid_", "unavailable:", "set_video_id:"))
                     or "_listing_with_attrs" in key
                     or random.random() < 0.02
                 ):
@@ -1483,8 +1483,8 @@ class CacheManager:
         parent_dir = os.path.dirname(path)
         filename = os.path.basename(path)
 
-        # Update the in-memory attrs_cache first
-        self.attrs_cache[path] = {"attrs": attrs, "time": time.time()}
+        # Update the in-memory attrs_cache first (raw attrs, matching set_directory_listing_with_attrs)
+        self.attrs_cache[path] = attrs
 
         # Update the in-memory directory listing cache if present
         if parent_dir in self.directory_listings_cache:
@@ -1532,9 +1532,7 @@ class CacheManager:
             },
         )
 
-    def get_set_video_id(
-        self, playlist_id: str, video_id: str
-    ) -> str | None:
+    def get_set_video_id(self, playlist_id: str, video_id: str) -> str | None:
         """Retrieve a cached setVideoId for a playlist track.
 
         Args:
