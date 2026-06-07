@@ -792,6 +792,17 @@ class YouTubeMusicFS(Operations):
                 raise FuseOSError(errno.ENOENT)
 
             if category in ["playlists", "albums"]:
+                # Verify the playlist/album actually exists in the registry.
+                # If not, return ENOENT so FUSE doesn't think it exists
+                # (which would cause mkdir to fail with EEXIST for new names).
+                type_filter = "playlist" if category == "playlists" else "album"
+                exists = self.fetcher.get_playlist_id_from_name(parts[2], type_filter)
+                if exists is None:
+                    self.logger.debug(
+                        f"Rejecting non-existent {type_filter} in getattr: {path}"
+                    )
+                    raise FuseOSError(errno.ENOENT)
+
                 attrs.update(
                     {
                         "st_mode": stat.S_IFDIR | 0o555,
