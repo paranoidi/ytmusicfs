@@ -1559,7 +1559,12 @@ class YouTubeMusicFS(Operations):
         # Force playlist registry refresh on next access
         self.cache.delete(self.fetcher.PLAYLIST_REGISTRY_CACHE_KEY)
         self.cache.set_refresh_metadata("playlist_registry", 0.0, "stale")
-        self.fetcher.PLAYLIST_REGISTRY.clear()
+        # Remove only the deleted playlist from the in-memory registry,
+        # preserving all other entries so readdir isn't broken.
+        self.fetcher.PLAYLIST_REGISTRY[:] = [
+            e for e in self.fetcher.PLAYLIST_REGISTRY
+            if e.get("id") != playlist_id
+        ]
 
         # Also clear the cached /playlists directory listing so the deleted
         # playlist name isn't served from cache on the next readdir.
