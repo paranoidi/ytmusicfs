@@ -808,6 +808,12 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.assertNotIn("track.m4a", self.fs.hot_dir_entries[playlist_path])
         self.assertNotIn(file_path, self.fs.hot_attrs_by_path)
         self.assertNotIn(file_path, self.fs.hot_video_ids_by_path)
+        # Verify cache invalidation triggered persistent cache re-fetch
+        self.mock_cache.delete.assert_any_call(f"{playlist_path}_processed")
+        self.mock_cache.delete.assert_any_call(f"{playlist_path}_listing_with_attrs")
+        self.mock_cache.set_refresh_metadata.assert_called_once_with(
+            f"{playlist_path}_processed", 0.0, "stale"
+        )
 
     def test_unlink_api_error(self):
         """Test that unlink raises EIO when the API call fails."""
