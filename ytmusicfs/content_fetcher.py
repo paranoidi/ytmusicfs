@@ -314,6 +314,12 @@ class ContentFetcher:
             expected_total_func=get_expected_total,
         )
 
+        # Stash setVideoIds unconditionally so unlink/rename can resolve them
+        # even when content was served from cache (_fetch_playlist_tracks
+        # would not have been called in that case).
+        if not path.startswith("/albums/"):
+            self._stash_set_video_ids(playlist_id)
+
         # Return just the filenames
         return [track["filename"] for track in tracks]
 
@@ -430,12 +436,9 @@ class ContentFetcher:
     def _fetch_playlist_tracks(
         self, playlist_id: str, limit: int
     ) -> list[dict[str, Any]]:
-        tracks = self.yt_dlp_utils.extract_playlist_content(
+        return self.yt_dlp_utils.extract_playlist_content(
             playlist_id, limit, self.browser
         )
-        # Stash setVideoIds from ytmusicapi for mutation operations
-        self._stash_set_video_ids(playlist_id)
-        return tracks
 
     def _stash_set_video_ids(self, playlist_id: str) -> None:
         """Fetch setVideoIds via ytmusicapi and cache them.

@@ -814,8 +814,8 @@ class TestContentFetcher(unittest.TestCase):
 
         self.cache.set_set_video_id.assert_not_called()
 
-    def test_fetch_playlist_tracks_calls_stash(self):
-        """_fetch_playlist_tracks should call _stash_set_video_ids."""
+    def test_fetch_playlist_content_calls_stash(self):
+        """fetch_playlist_content should call _stash_set_video_ids."""
         self.client.get_playlist.return_value = {
             "title": "Test",
             "tracks": [
@@ -829,10 +829,17 @@ class TestContentFetcher(unittest.TestCase):
         self.yt_dlp_utils.extract_playlist_content.return_value = [
             {"id": "vid1", "title": "Song 1", "uploader": "Artist 1", "duration": 180}
         ]
+        self.processor.extract_track_info.return_value = {
+            "title": "Song 1",
+            "artist": "Artist 1",
+            "duration_seconds": 180,
+            "videoId": "vid1",
+        }
 
-        result = self.fetcher._fetch_playlist_tracks("PL123", 100)
+        result = self.fetcher.fetch_playlist_content("PL123", "/playlists/Test")
 
-        self.assertEqual(len(result), 1)
+        self.assertTrue(len(result) > 0, "Expected non-empty track list")
+        # _stash_set_video_ids should have been called for the playlist
         self.client.get_playlist.assert_called_once_with("PL123")
         self.cache.set_set_video_id.assert_called_once_with("PL123", "vid1", "set_abc")
 
