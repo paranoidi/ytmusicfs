@@ -1,2 +1,0 @@
-[aliases]
-apply = "ytmusicfs unmount ; umount ~/Music/yt ;  ytmusicfs mount --mount-point ~/Music/yt --browser firefox"
