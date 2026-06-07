@@ -29,8 +29,8 @@ from ytmusicfs.thread_manager import ThreadManager
 from ytmusicfs.yt_dlp_utils import YTDLPUtils
 
 FUSE_ATTR_TIMEOUT = 5
-FUSE_ENTRY_TIMEOUT = 5
-FUSE_NEGATIVE_TIMEOUT = 1
+FUSE_ENTRY_TIMEOUT = 1
+FUSE_NEGATIVE_TIMEOUT = 0
 
 
 class YouTubeMusicFS(Operations):
@@ -808,6 +808,7 @@ class YouTubeMusicFS(Operations):
                         "st_mode": stat.S_IFDIR | 0o555,
                         "st_nlink": 2,
                         "st_size": 4096,
+                        "entry_timeout": 0,
                     }
                 )
 
