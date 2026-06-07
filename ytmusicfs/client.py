@@ -184,6 +184,26 @@ class YouTubeMusicClient:
             rating,
         )
 
+    def add_playlist_items(
+        self, playlist_id: str, video_ids: list[str]
+    ) -> dict[Any, Any] | None:
+        """Add items to a YouTube Music playlist.
+
+        Args:
+            playlist_id: The playlist ID.
+            video_ids: List of video ID strings to add to the playlist.
+
+        Returns:
+            API response dict.
+        """
+        self.logger.info(f"Adding {len(video_ids)} items to playlist {playlist_id}")
+        return self._call_with_json_retry(
+            f"add items to playlist {playlist_id}",
+            self.ytmusic.add_playlist_items,
+            playlist_id,
+            video_ids,
+        )
+
     def remove_playlist_items(
         self, playlist_id: str, videos: list[dict[Any, Any]]
     ) -> dict[Any, Any] | None:
