@@ -1446,6 +1446,16 @@ class YouTubeMusicFS(Operations):
 
         playlist_name = parts[1]
 
+        # Check if this playlist already exists in the registry
+        if (
+            self.fetcher.get_playlist_id_from_name(playlist_name, "playlist")
+            is not None
+        ):
+            self.logger.warning(
+                f"mkdir failed: playlist '{playlist_name}' already exists"
+            )
+            raise OSError(errno.EEXIST, "File exists")
+
         # Create via API — ytmusicapi returns the playlist ID as a string
         try:
             playlist_id = self.client.create_playlist(playlist_name)
@@ -1542,6 +1552,12 @@ class YouTubeMusicFS(Operations):
         # playlist name isn't served from cache on the next readdir.
         self.cache.delete("/playlists_listing_with_attrs")
         self.cache.directory_listings_cache.pop("/playlists", None)
+
+        # Clear the last_access result cache so the next getattr doesn't
+        # return stale directory attributes for the deleted path.
+        with self.last_access_lock:
+            self.last_access_time.pop(f"getattr:{path}", None)
+            self.last_access_results.pop(f"getattr:{path}", None)
 
         self.logger.info(f"Deleted playlist {playlist_name} ({playlist_id})")
         return 0
