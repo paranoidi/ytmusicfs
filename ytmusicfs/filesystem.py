@@ -1653,7 +1653,6 @@ class YouTubeMusicFS(Operations):
             dst_parent = f"/playlists/{new_playlist_name}"
 
             for parent_dir in (src_parent, dst_parent):
-                self._invalidate_hot_paths([])
                 with self.hot_metadata_lock:
                     if parent_dir in self.hot_dir_entries:
                         del self.hot_dir_entries[parent_dir]
@@ -1663,7 +1662,6 @@ class YouTubeMusicFS(Operations):
                 self.cache.directory_listings_cache.pop(parent_dir, None)
 
             self._invalidate_hot_paths([old])
-            self.hot_video_ids_by_path.pop(old, None)
 
             self.logger.info(
                 f"rename: successfully moved {filename} from {old_playlist_name} "
