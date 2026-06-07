@@ -184,6 +184,26 @@ class YouTubeMusicClient:
             rating,
         )
 
+    def remove_playlist_items(
+        self, playlist_id: str, videos: list[dict[Any, Any]]
+    ) -> dict[Any, Any] | None:
+        """Remove items from a YouTube Music playlist.
+
+        Args:
+            playlist_id: The playlist ID.
+            videos: List of dicts with 'videoId' and 'setVideoId' keys.
+
+        Returns:
+            API response dict.
+        """
+        self.logger.info(f"Removing {len(videos)} items from playlist {playlist_id}")
+        return self._call_with_json_retry(
+            f"remove items from playlist {playlist_id}",
+            self.ytmusic.remove_playlist_items,
+            playlist_id,
+            videos,
+        )
+
     def _call_with_json_retry(self, operation: str, func, *args, **kwargs):
         for attempt in range(1, _API_ATTEMPTS + 1):
             try:

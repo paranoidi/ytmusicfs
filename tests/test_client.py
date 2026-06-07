@@ -39,3 +39,52 @@ def test_library_playlist_fetch_raises_after_persistent_non_json_response():
 
     assert auth_adapter.get_library_playlists.call_count == 3
     assert mock_sleep.call_count == 2
+
+
+def test_remove_playlist_items_success():
+    auth_adapter = Mock()
+    expected = {"status": "OK"}
+    auth_adapter.remove_playlist_items.return_value = expected
+    client = YouTubeMusicClient(auth_adapter=auth_adapter)
+
+    videos = [{"videoId": "abc123", "setVideoId": "set456"}]
+    result = client.remove_playlist_items("PL123", videos)
+
+    assert result == expected
+    auth_adapter.remove_playlist_items.assert_called_once_with("PL123", videos)
+
+
+def test_remove_playlist_items_retries_on_json_decode_error():
+    auth_adapter = Mock()
+    expected = {"status": "OK"}
+    auth_adapter.remove_playlist_items.side_effect = [
+        JSONDecodeError("Expecting value", "", 0),
+        expected,
+    ]
+    client = YouTubeMusicClient(auth_adapter=auth_adapter)
+
+    videos = [{"videoId": "abc123", "setVideoId": "set456"}]
+    with patch("ytmusicfs.client.time.sleep") as mock_sleep:
+        result = client.remove_playlist_items("PL123", videos)
+
+    assert result == expected
+    assert auth_adapter.remove_playlist_items.call_count == 2
+    mock_sleep.assert_called_once_with(1.0)
+
+
+def test_remove_playlist_items_raises_after_persistent_failure():
+    auth_adapter = Mock()
+    auth_adapter.remove_playlist_items.side_effect = JSONDecodeError(
+        "Expecting value", "", 0
+    )
+    client = YouTubeMusicClient(auth_adapter=auth_adapter)
+
+    videos = [{"videoId": "abc123", "setVideoId": "set456"}]
+    with (
+        patch("ytmusicfs.client.time.sleep") as mock_sleep,
+        pytest.raises(JSONDecodeError),
+    ):
+        client.remove_playlist_items("PL123", videos)
+
+    assert auth_adapter.remove_playlist_items.call_count == 3
+    assert mock_sleep.call_count == 2
