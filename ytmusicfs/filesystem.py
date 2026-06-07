@@ -1523,6 +1523,160 @@ class YouTubeMusicFS(Operations):
         )
         return 0
 
+    def rename(self, old: str, new: str) -> int:
+        """Move a track from one playlist to another (copy + delete).
+
+        Non-atomic: if add succeeds but remove fails, the track is duplicated.
+
+        Args:
+            old: Source path (/playlists/{src_name}/{file}.m4a)
+            new: Destination path (/playlists/{dst_name}/{file}.m4a)
+
+        Returns:
+            0 on success
+
+        Raises:
+            FuseOSError: EPERM for invalid paths, ENOENT for missing playlists,
+                         EIO for API failures
+        """
+        self.logger.debug(f"rename: {old} -> {new}")
+
+        # ── Validation ──────────────────────────────────────────────────────
+
+        # 1. Parse old path
+        old_parts = old.strip("/").split("/")
+        if (
+            len(old_parts) != 3
+            or old_parts[0] != "playlists"
+            or not old_parts[2].endswith(".m4a")
+        ):
+            self.logger.warning(
+                f"rename not permitted for source outside /playlists/*/*.m4a: {old}"
+            )
+            raise FuseOSError(errno.EPERM)
+
+        # 2. Parse new path
+        new_parts = new.strip("/").split("/")
+        if (
+            len(new_parts) != 3
+            or new_parts[0] != "playlists"
+            or not new_parts[2].endswith(".m4a")
+        ):
+            self.logger.warning(
+                f"rename not permitted for destination outside /playlists/*/*.m4a: {new}"
+            )
+            raise FuseOSError(errno.EPERM)
+
+        old_playlist_name = old_parts[1]
+        new_playlist_name = new_parts[1]
+        filename = old_parts[2]
+
+        # 3. Reject same-directory rename
+        if old_playlist_name == new_playlist_name:
+            self.logger.warning(
+                f"rename rejected: source and destination playlists are the same: {old_playlist_name}"
+            )
+            raise FuseOSError(errno.EPERM)
+
+        # 4. Resolve playlist IDs
+        src_playlist_id = self.fetcher.get_playlist_id_from_name(
+            old_playlist_name, "playlist"
+        )
+        if src_playlist_id is None:
+            self.logger.error(f"Source playlist not found: {old_playlist_name}")
+            raise FuseOSError(errno.ENOENT)
+
+        dst_playlist_id = self.fetcher.get_playlist_id_from_name(
+            new_playlist_name, "playlist"
+        )
+        if dst_playlist_id is None:
+            self.logger.error(f"Destination playlist not found: {new_playlist_name}")
+            raise FuseOSError(errno.ENOENT)
+
+        # 5. Resolve video ID
+        video_id = self._get_hot_video_id(old)
+        if video_id is None:
+            try:
+                video_id = self._resolve_video_id(old)
+            except (OSError, FuseOSError):
+                self.logger.error(f"Could not resolve video ID for {old}")
+                raise FuseOSError(errno.ENOENT) from None
+
+        if video_id is None:
+            self.logger.error(f"Could not resolve video ID for {old}")
+            raise FuseOSError(errno.ENOENT)
+
+        # 6. Get setVideoId from source playlist
+        set_video_id = self.cache.get_set_video_id(src_playlist_id, video_id)
+        if set_video_id is None:
+            self.logger.warning(
+                f"No setVideoId for {old} — source playlist not user-owned or not cached"
+            )
+            raise FuseOSError(errno.EPERM)
+
+        self.logger.info(
+            f"rename: moving {filename} from playlist {old_playlist_name} "
+            f"({src_playlist_id}) to {new_playlist_name} ({dst_playlist_id})"
+        )
+
+        # ── Execution (copy + delete) ───────────────────────────────────────
+
+        # Step 1: Add to destination
+        add_ok = False
+        try:
+            self.client.add_playlist_items(dst_playlist_id, [video_id])
+            add_ok = True
+        except Exception as exc:
+            self.logger.error(
+                f"Failed to add {filename} to playlist {new_playlist_name}: {exc}"
+            )
+            raise FuseOSError(errno.EIO) from exc
+
+        # Step 2: Remove from source (only if add succeeded)
+        remove_ok = False
+        try:
+            self.client.remove_playlist_items(
+                src_playlist_id,
+                [{"videoId": video_id, "setVideoId": set_video_id}],
+            )
+            remove_ok = True
+        except Exception as exc:
+            self.logger.warning(
+                f"Track duplicated: added {filename} to {new_playlist_name} "
+                f"but failed to remove from {old_playlist_name}: {exc}"
+            )
+
+        # ── Cache invalidation ──────────────────────────────────────────────
+        # Only invalidate if remove succeeded (both operations complete)
+        if add_ok and remove_ok:
+            src_parent = f"/playlists/{old_playlist_name}"
+            dst_parent = f"/playlists/{new_playlist_name}"
+
+            for parent_dir in (src_parent, dst_parent):
+                self._invalidate_hot_paths([])
+                with self.hot_metadata_lock:
+                    if parent_dir in self.hot_dir_entries:
+                        del self.hot_dir_entries[parent_dir]
+                self.cache.delete(f"{parent_dir}_processed")
+                self.cache.set_refresh_metadata(f"{parent_dir}_processed", 0.0, "stale")
+                self.cache.delete(f"{parent_dir}_listing_with_attrs")
+                self.cache.directory_listings_cache.pop(parent_dir, None)
+
+            self._invalidate_hot_paths([old])
+            self.hot_video_ids_by_path.pop(old, None)
+
+            self.logger.info(
+                f"rename: successfully moved {filename} from {old_playlist_name} "
+                f"to {new_playlist_name}"
+            )
+        elif add_ok and not remove_ok:
+            self.logger.info(
+                f"rename: added {filename} to {new_playlist_name} (remove from "
+                f"{old_playlist_name} failed — track duplicated)"
+            )
+
+        return 0
+
     def init(self, path: str) -> None:
         """Start post-mount background work after FUSE daemonization."""
         self._check_repair_notifications()

@@ -831,6 +831,196 @@ class TestYouTubeMusicFS(unittest.TestCase):
 
             self.assertEqual(cm.exception.errno, errno.EIO)
 
+    # ── rename tests ──────────────────────────────────────────────────────────
+
+    def test_rename_non_playlist_source_rejected(self):
+        """rename raises EPERM when source is not under /playlists/."""
+        cases = [
+            "/albums/My Album/song.m4a",
+            "/liked_songs/song.m4a",
+            "/.ytmusicfs/status.json",
+            "/some_file",
+            "/playlists/OnlyPlaylist",
+        ]
+        for src in cases:
+            with self.subTest(src=src):
+                with self.assertRaises(FuseOSError) as cm:
+                    self.fs.rename(src, "/playlists/Dest/song.m4a")
+                self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.add_playlist_items.assert_not_called()
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_rename_non_playlist_dest_rejected(self):
+        """rename raises EPERM when destination is not under /playlists/."""
+        cases = [
+            "/albums/My Album/song.m4a",
+            "/liked_songs/song.m4a",
+            "/.ytmusicfs/status.json",
+            "/some_file",
+            "/playlists/OnlyPlaylist",
+        ]
+        for dst in cases:
+            with self.subTest(dst=dst):
+                with self.assertRaises(FuseOSError) as cm:
+                    self.fs.rename("/playlists/Src/song.m4a", dst)
+                self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.add_playlist_items.assert_not_called()
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_rename_same_directory_rejected(self):
+        """rename raises EPERM when source and destination directory are the same."""
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.rename("/playlists/My Mix/song.m4a", "/playlists/My Mix/other.m4a")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.add_playlist_items.assert_not_called()
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_rename_source_playlist_not_found(self):
+        """rename raises ENOENT when source playlist ID can't be resolved."""
+        self.mock_fetcher.get_playlist_id_from_name.return_value = None
+        # First call (src) returns None; second (dst) would not be reached
+
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.rename(
+                "/playlists/Unknown Mix/song.m4a", "/playlists/Dest/song.m4a"
+            )
+        self.assertEqual(cm.exception.errno, errno.ENOENT)
+        self.mock_client.add_playlist_items.assert_not_called()
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_rename_dest_playlist_not_found(self):
+        """rename raises ENOENT when destination playlist ID can't be resolved."""
+        self.mock_fetcher.get_playlist_id_from_name.side_effect = ["PL_SRC", None]
+
+        with self.assertRaises(FuseOSError) as cm:
+            self.fs.rename(
+                "/playlists/My Mix/song.m4a", "/playlists/Unknown Dest/song.m4a"
+            )
+        self.assertEqual(cm.exception.errno, errno.ENOENT)
+        self.mock_fetcher.get_playlist_id_from_name.assert_has_calls(
+            [
+                call("My Mix", "playlist"),
+                call("Unknown Dest", "playlist"),
+            ]
+        )
+        self.mock_client.add_playlist_items.assert_not_called()
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_rename_non_owned_source(self):
+        """rename raises EPERM when setVideoId is missing for source playlist."""
+        self.mock_fetcher.get_playlist_id_from_name.side_effect = ["PL_SRC", "PL_DST"]
+        self.fs.hot_video_ids_by_path["/playlists/My Mix/track.m4a"] = "video_xyz"
+
+        with patch.object(
+            YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
+        ):
+            self.mock_cache.get_set_video_id.return_value = None
+
+            with self.assertRaises(FuseOSError) as cm:
+                self.fs.rename(
+                    "/playlists/My Mix/track.m4a", "/playlists/Dest/track.m4a"
+                )
+            self.assertEqual(cm.exception.errno, errno.EPERM)
+            self.mock_cache.get_set_video_id.assert_called_once_with(
+                "PL_SRC", "video_xyz"
+            )
+            self.mock_client.add_playlist_items.assert_not_called()
+            self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_rename_add_fails_returns_eio(self):
+        """rename raises EIO when the add API call fails."""
+        self.mock_fetcher.get_playlist_id_from_name.side_effect = ["PL_SRC", "PL_DST"]
+        src_path = "/playlists/Src/track.m4a"
+        dst_path = "/playlists/Dst/track.m4a"
+
+        self.fs.hot_video_ids_by_path[src_path] = "video_xyz"
+        with patch.object(
+            YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
+        ):
+            self.mock_cache.get_set_video_id.return_value = "setVideo_abc"
+            self.mock_client.add_playlist_items.side_effect = Exception("API error")
+
+            with self.assertRaises(FuseOSError) as cm:
+                self.fs.rename(src_path, dst_path)
+            self.assertEqual(cm.exception.errno, errno.EIO)
+
+        self.mock_client.add_playlist_items.assert_called_once_with(
+            "PL_DST", ["video_xyz"]
+        )
+        self.mock_client.remove_playlist_items.assert_not_called()
+
+    def test_rename_add_succeeds_remove_fails_non_atomic(self):
+        """rename returns 0 when add succeeds but remove fails (duplicate acceptable)."""
+        self.mock_fetcher.get_playlist_id_from_name.side_effect = ["PL_SRC", "PL_DST"]
+        src_path = "/playlists/Src/track.m4a"
+        dst_path = "/playlists/Dst/track.m4a"
+
+        self.fs.hot_video_ids_by_path[src_path] = "video_xyz"
+        self.fs.logger = Mock()
+
+        with patch.object(
+            YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
+        ):
+            self.mock_cache.get_set_video_id.return_value = "setVideo_abc"
+            self.mock_client.add_playlist_items.return_value = {}
+            self.mock_client.remove_playlist_items.side_effect = Exception(
+                "Remove failed"
+            )
+
+            result = self.fs.rename(src_path, dst_path)
+
+        self.assertEqual(result, 0)
+        self.mock_client.add_playlist_items.assert_called_once_with(
+            "PL_DST", ["video_xyz"]
+        )
+        self.mock_client.remove_playlist_items.assert_called_once_with(
+            "PL_SRC", [{"videoId": "video_xyz", "setVideoId": "setVideo_abc"}]
+        )
+        self.fs.logger.warning.assert_called_once()
+
+    def test_rename_cross_playlist_success(self):
+        """Test successful cross-playlist rename (copy + delete)."""
+        src_playlist_path = "/playlists/Src"
+        dst_playlist_path = "/playlists/Dst"
+        src_path = f"{src_playlist_path}/track.m4a"
+        dst_path = f"{dst_playlist_path}/track.m4a"
+
+        self.mock_fetcher.get_playlist_id_from_name.side_effect = ["PL_SRC", "PL_DST"]
+        self.fs.hot_dir_entries[src_playlist_path] = ["track.m4a", "other.m4a"]
+        self.fs.hot_dir_entries[dst_playlist_path] = ["other.m4a"]
+        self.fs.hot_video_ids_by_path[src_path] = "video_xyz"
+
+        with patch.object(
+            YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
+        ):
+            self.mock_cache.get_set_video_id.return_value = "setVideo_abc"
+            self.mock_client.add_playlist_items.return_value = {}
+            self.mock_client.remove_playlist_items.return_value = {}
+
+            result = self.fs.rename(src_path, dst_path)
+
+        self.assertEqual(result, 0)
+
+        # Verify API calls: add to dest, then remove from src
+        self.mock_client.add_playlist_items.assert_called_once_with(
+            "PL_DST", ["video_xyz"]
+        )
+        self.mock_client.remove_playlist_items.assert_called_once_with(
+            "PL_SRC", [{"videoId": "video_xyz", "setVideoId": "setVideo_abc"}]
+        )
+
+        # Verify cache invalidation for source and dest parent dirs
+        for parent in (src_playlist_path, dst_playlist_path):
+            self.mock_cache.delete.assert_any_call(f"{parent}_processed")
+            self.mock_cache.delete.assert_any_call(f"{parent}_listing_with_attrs")
+            self.mock_cache.set_refresh_metadata.assert_any_call(
+                f"{parent}_processed", 0.0, "stale"
+            )
+            self.mock_cache.directory_listings_cache.pop.assert_any_call(parent, None)
+
+        # Verify src path invalidated
+        self.assertNotIn(src_path, self.fs.hot_video_ids_by_path)
+
 
 if __name__ == "__main__":
     unittest.main()
