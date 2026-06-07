@@ -716,6 +716,70 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.assertEqual(self.fs.hot_video_ids_by_path[path], "new")
         self.assertEqual(self.fs.hot_attrs_by_path[path]["videoId"], "new")
 
+    def test_rmdir_album_rejected(self):
+        """rmdir raises EPERM for album paths."""
+        with self.assertRaises(OSError) as cm:
+            self.fs.rmdir("/albums/My Album")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.delete_playlist.assert_not_called()
+
+    def test_rmdir_liked_songs_rejected(self):
+        """rmdir raises EPERM for liked songs path."""
+        with self.assertRaises(OSError) as cm:
+            self.fs.rmdir("/liked_songs")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.delete_playlist.assert_not_called()
+
+    def test_rmdir_root_rejected(self):
+        """rmdir raises EPERM for root."""
+        with self.assertRaises(OSError) as cm:
+            self.fs.rmdir("/")
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.delete_playlist.assert_not_called()
+
+    def test_rmdir_non_empty_rejected(self):
+        """rmdir raises ENOTEMPTY when directory has files."""
+        self.fs.hot_dir_entries["/playlists/Chill"] = ["song.m4a"]
+        with self.assertRaises(OSError) as cm:
+            self.fs.rmdir("/playlists/Chill")
+        self.assertEqual(cm.exception.errno, errno.ENOTEMPTY)
+        self.mock_client.delete_playlist.assert_not_called()
+
+    def test_rmdir_playlist_not_found(self):
+        """rmdir raises ENOENT when playlist can't be resolved."""
+        self.fs.hot_dir_entries["/playlists/Unknown"] = []
+        self.mock_fetcher.get_playlist_id_from_name.return_value = None
+        with self.assertRaises(OSError) as cm:
+            self.fs.rmdir("/playlists/Unknown")
+        self.assertEqual(cm.exception.errno, errno.ENOENT)
+        self.mock_client.delete_playlist.assert_not_called()
+
+    def test_rmdir_success(self):
+        """Successful playlist deletion via rmdir."""
+        path = "/playlists/Chill"
+        self.fs.hot_dir_entries[path] = []
+        self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_CHILL"
+        self.mock_client.delete_playlist.return_value = {}
+
+        result = self.fs.rmdir(path)
+
+        self.assertEqual(result, 0)
+        self.mock_fetcher.get_playlist_id_from_name.assert_called_once_with(
+            "Chill", "playlist"
+        )
+        self.mock_client.delete_playlist.assert_called_once_with("PL_CHILL")
+
+    def test_rmdir_api_error(self):
+        """rmdir raises EIO when API call fails."""
+        path = "/playlists/Chill"
+        self.fs.hot_dir_entries[path] = []
+        self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_CHILL"
+        self.mock_client.delete_playlist.side_effect = Exception("API error")
+
+        with self.assertRaises(OSError) as cm:
+            self.fs.rmdir(path)
+        self.assertEqual(cm.exception.errno, errno.EIO)
+
     def test_unlink_album_rejected(self):
         """Test that unlink raises EPERM for album paths."""
         with self.assertRaises(FuseOSError) as cm:

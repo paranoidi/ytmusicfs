@@ -1427,18 +1427,64 @@ class YouTubeMusicFS(Operations):
         raise OSError(errno.EPERM, "Directory creation not supported")
 
     def rmdir(self, path):
-        """Remove a directory.
+        """Delete a playlist directory (rmdir on /playlists/{name}).
 
         Args:
-            path: The directory path
+            path: The directory path to remove.
 
         Returns:
-            0 on success
+            0 on success.
+
+        Raises:
+            OSError: EPERM if path is not a playlist directory,
+                     ENOENT if playlist not found,
+                     ENOTEMPTY if directory still has files,
+                     EIO if API call fails.
         """
         self.logger.debug(f"rmdir: {path}")
-        # For now, disallow removing directories anywhere
-        self.logger.warning(f"rmdir not supported: {path}")
-        raise OSError(errno.EPERM, "Directory removal not supported")
+
+        parts = path.strip("/").split("/")
+        if len(parts) != 2 or parts[0] != "playlists":
+            self.logger.warning(f"rmdir not permitted for {path}")
+            raise OSError(errno.EPERM, "Only /playlists/{name} can be deleted")
+
+        playlist_name = parts[1]
+
+        # Verify directory is empty
+        listing = self._get_hot_readdir(path)
+        files = [e for e in (listing or []) if e not in (".", "..")]
+        if files:
+            self.logger.warning(
+                f"rmdir failed: {path} is not empty ({len(files)} files)"
+            )
+            raise OSError(errno.ENOTEMPTY, "Directory not empty")
+
+        # Resolve playlist ID
+        playlist_id = self.fetcher.get_playlist_id_from_name(playlist_name, "playlist")
+        if playlist_id is None:
+            self.logger.error(f"Playlist not found: {playlist_name}")
+            raise OSError(errno.ENOENT, "Playlist not found")
+
+        # Delete via API
+        try:
+            self.client.delete_playlist(playlist_id)
+        except Exception as exc:
+            self.logger.error(f"Failed to delete playlist {playlist_name}: {exc}")
+            raise OSError(errno.EIO, str(exc)) from exc
+
+        # Remove from hot metadata
+        self._invalidate_hot_paths([])
+        with self.hot_metadata_lock:
+            self.hot_dir_entries.pop(path, None)
+            self.hot_attrs_by_path.pop(path, None)
+
+        # Force playlist registry refresh on next access
+        self.cache.delete(self.fetcher.PLAYLIST_REGISTRY_CACHE_KEY)
+        self.cache.set_refresh_metadata("playlist_registry", 0.0, "stale")
+        self.fetcher.PLAYLIST_REGISTRY.clear()
+
+        self.logger.info(f"Deleted playlist {playlist_name} ({playlist_id})")
+        return 0
 
     def unlink(self, path: str) -> int:
         """Remove a track file from a user-owned playlist.

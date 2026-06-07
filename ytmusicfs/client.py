@@ -224,6 +224,22 @@ class YouTubeMusicClient:
             videos,
         )
 
+    def delete_playlist(self, playlist_id: str) -> dict[Any, Any] | None:
+        """Delete a YouTube Music playlist.
+
+        Args:
+            playlist_id: The playlist ID to delete.
+
+        Returns:
+            API response dict.
+        """
+        self.logger.info(f"Deleting playlist {playlist_id}")
+        return self._call_with_json_retry(
+            f"delete playlist {playlist_id}",
+            self.ytmusic.delete_playlist,
+            playlist_id,
+        )
+
     def _call_with_json_retry(self, operation: str, func, *args, **kwargs):
         for attempt in range(1, _API_ATTEMPTS + 1):
             try:
