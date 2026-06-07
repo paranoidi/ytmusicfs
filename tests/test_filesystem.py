@@ -764,7 +764,7 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.mock_client.remove_playlist_items.assert_not_called()
 
     def test_unlink_non_owned_playlist(self):
-        """Test that unlink raises EPERM when setVideoId is missing."""
+        """Test that unlink raises EPERM when setVideoId is missing after on-demand stash."""
         self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_123"
         with patch.object(
             YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
@@ -774,8 +774,9 @@ class TestYouTubeMusicFS(unittest.TestCase):
             with self.assertRaises(FuseOSError) as cm:
                 self.fs.unlink("/playlists/My Mix/track.m4a")
             self.assertEqual(cm.exception.errno, errno.EPERM)
-            self.mock_cache.get_set_video_id.assert_called_once_with(
-                "PL_123", "video_xyz"
+            # get_set_video_id called twice (first check + after on-demand stash)
+            self.mock_cache.get_set_video_id.assert_has_calls(
+                [call("PL_123", "video_xyz"), call("PL_123", "video_xyz")]
             )
             self.mock_client.remove_playlist_items.assert_not_called()
 
@@ -907,7 +908,7 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.mock_client.remove_playlist_items.assert_not_called()
 
     def test_rename_non_owned_source(self):
-        """rename raises EPERM when setVideoId is missing for source playlist."""
+        """rename raises EPERM when setVideoId is missing after on-demand stash."""
         self.mock_fetcher.get_playlist_id_from_name.side_effect = ["PL_SRC", "PL_DST"]
         self.fs.hot_video_ids_by_path["/playlists/My Mix/track.m4a"] = "video_xyz"
 
@@ -921,8 +922,9 @@ class TestYouTubeMusicFS(unittest.TestCase):
                     "/playlists/My Mix/track.m4a", "/playlists/Dest/track.m4a"
                 )
             self.assertEqual(cm.exception.errno, errno.EPERM)
-            self.mock_cache.get_set_video_id.assert_called_once_with(
-                "PL_SRC", "video_xyz"
+            # get_set_video_id called twice (first check + after on-demand stash)
+            self.mock_cache.get_set_video_id.assert_has_calls(
+                [call("PL_SRC", "video_xyz"), call("PL_SRC", "video_xyz")]
             )
             self.mock_client.add_playlist_items.assert_not_called()
             self.mock_client.remove_playlist_items.assert_not_called()

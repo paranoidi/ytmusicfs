@@ -1488,6 +1488,12 @@ class YouTubeMusicFS(Operations):
         # Get setVideoId — must exist for user-owned playlists
         set_video_id = self.cache.get_set_video_id(playlist_id, video_id)
         if set_video_id is None:
+            self.logger.info(
+                f"setVideoId not cached for {path}; attempting on-demand stash"
+            )
+            self.fetcher._stash_set_video_ids(playlist_id)
+            set_video_id = self.cache.get_set_video_id(playlist_id, video_id)
+        if set_video_id is None:
             self.logger.warning(
                 f"No setVideoId for {path} — playlist not user-owned or not cached"
             )
@@ -1606,8 +1612,14 @@ class YouTubeMusicFS(Operations):
             self.logger.error(f"Could not resolve video ID for {old}")
             raise FuseOSError(errno.ENOENT)
 
-        # 6. Get setVideoId from source playlist
+        # 6. Get setVideoId from source playlist — stash on demand if missing
         set_video_id = self.cache.get_set_video_id(src_playlist_id, video_id)
+        if set_video_id is None:
+            self.logger.info(
+                f"setVideoId not cached for {old}; attempting on-demand stash"
+            )
+            self.fetcher._stash_set_video_ids(src_playlist_id)
+            set_video_id = self.cache.get_set_video_id(src_playlist_id, video_id)
         if set_video_id is None:
             self.logger.warning(
                 f"No setVideoId for {old} — source playlist not user-owned or not cached"
