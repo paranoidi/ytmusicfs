@@ -740,10 +740,7 @@ class TestYouTubeMusicFS(unittest.TestCase):
     def test_mkdir_success(self):
         """Successful playlist creation via mkdir."""
         path = "/playlists/New Mix"
-        self.mock_client.create_playlist.return_value = {
-            "id": "PL_NEW123",
-            "title": "New Mix",
-        }
+        self.mock_client.create_playlist.return_value = "PL_NEW123"
         self.mock_processor.sanitize_filename.side_effect = lambda x: x.replace(
             " ", "_"
         )
@@ -771,9 +768,9 @@ class TestYouTubeMusicFS(unittest.TestCase):
             self.fs.mkdir("/playlists/New Mix", 0o755)
         self.assertEqual(cm.exception.errno, errno.EIO)
 
-    def test_mkdir_no_id_returned(self):
-        """mkdir raises EIO when API returns no playlist ID."""
-        self.mock_client.create_playlist.return_value = {"title": "New Mix"}
+    def test_mkdir_empty_id_returned(self):
+        """mkdir raises EIO when API returns empty playlist ID."""
+        self.mock_client.create_playlist.return_value = ""
         with self.assertRaises(OSError) as cm:
             self.fs.mkdir("/playlists/New Mix", 0o755)
         self.assertEqual(cm.exception.errno, errno.EIO)

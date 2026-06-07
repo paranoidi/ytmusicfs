@@ -1434,19 +1434,16 @@ class YouTubeMusicFS(Operations):
 
         playlist_name = parts[1]
 
-        # Create via API
+        # Create via API — ytmusicapi returns the playlist ID as a string
         try:
-            result = self.client.create_playlist(playlist_name)
+            playlist_id = self.client.create_playlist(playlist_name)
         except Exception as exc:
             self.logger.error(f"Failed to create playlist {playlist_name}: {exc}")
             raise OSError(errno.EIO, str(exc)) from exc
 
-        playlist_id = result.get("id") if isinstance(result, dict) else None
-        if not isinstance(playlist_id, str):
+        if not isinstance(playlist_id, str) or not playlist_id:
             self.logger.error(f"API returned no playlist ID for '{playlist_name}'")
             raise OSError(errno.EIO, "No playlist ID returned")
-
-        # Add to in-memory playlist registry
         sanitized_name = self.processor.sanitize_filename(playlist_name)
         entry = {
             "name": sanitized_name,
