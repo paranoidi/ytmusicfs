@@ -357,14 +357,10 @@ class ContentFetcher:
                 return [".", ".."]
 
         cache_key = f"{directory_path}_listing"
-        cached_listing = self.cache.get_directory_listing_with_attrs(directory_path)
-        # Only serve cached directory listing for playlist/album roots.
-        # /liked_songs lists tracks directly; its content cache (1-hour) must
-        # drive refreshes, not the directory-listing cache (30-day).
-        if cached_listing and playlist_type in ("playlist", "album"):
-            self.logger.debug(f"Instant cache hit for {directory_path}")
-            return [".", "..", *self._filter_unavailable_listing(cached_listing)]
-
+        # For /playlists and /albums, always rebuild from the in-memory
+        # PLAYLIST_REGISTRY — it's cheap and ensures readdir is always
+        # consistent with what getattr considers "exists".
+        # For /liked_songs, use the cached track listing (content-driven).
         if playlist_type == "liked_songs":
             tracks = self.cache.get("/liked_songs_processed")
             if not isinstance(tracks, list):

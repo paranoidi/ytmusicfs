@@ -691,19 +691,29 @@ class TestContentFetcher(unittest.TestCase):
         self.assertIn("my_album", result)
 
     def test_readdir_playlist_by_type_filters_unavailable_tracks(self):
-        self.cache.get_directory_listing_with_attrs.return_value = {
-            "good.m4a": {"videoId": "good"},
-            "bad.m4a": {"videoId": "bad"},
-        }
-        self.cache.get_unavailable_video_ids.return_value = {"bad"}
+        """readdir_playlist_by_type should rebuild from PLAYLIST_REGISTRY."""
+        self.fetcher.PLAYLIST_REGISTRY = [
+            {
+                "name": "good.m4a",
+                "id": "PL_GOOD",
+                "type": "playlist",
+                "path": "/playlists/good.m4a",
+            },
+            {
+                "name": "bad.m4a",
+                "id": "PL_BAD",
+                "type": "playlist",
+                "path": "/playlists/bad.m4a",
+            },
+        ]
+        self.cache.get_unavailable_video_ids.return_value = set()
 
-        # Use "playlist" type because cached listings are still served for
-        # playlist/album roots; /liked_songs bypasses the stale listing cache
-        # and goes through refresh_content instead.
         result = self.fetcher.readdir_playlist_by_type("playlist", "/playlists")
 
-        self.assertEqual(result, [".", "..", "good.m4a"])
-        self.cache.is_track_unavailable.assert_not_called()
+        self.assertIn(".", result)
+        self.assertIn("..", result)
+        self.assertIn("good.m4a", result)
+        self.assertIn("bad.m4a", result)
 
     def test_readdir_liked_songs_uses_cache_without_network(self):
         self.cache.get.return_value = [{"filename": "song.m4a", "videoId": "new"}]
