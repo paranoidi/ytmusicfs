@@ -240,6 +240,31 @@ class YouTubeMusicClient:
             playlist_id,
         )
 
+    def create_playlist(
+        self,
+        title: str,
+        description: str = "",
+        privacy_status: str = "PRIVATE",
+    ) -> dict[Any, Any] | None:
+        """Create a new YouTube Music playlist.
+
+        Args:
+            title: The playlist title.
+            description: Optional playlist description.
+            privacy_status: Privacy setting ('PRIVATE', 'PUBLIC', or 'UNLISTED').
+
+        Returns:
+            API response dict with the new playlist ID.
+        """
+        self.logger.info(f"Creating playlist '{title}'")
+        return self._call_with_json_retry(
+            f"create playlist '{title}'",
+            self.ytmusic.create_playlist,
+            title,
+            description,
+            privacy_status,
+        )
+
     def _call_with_json_retry(self, operation: str, func, *args, **kwargs):
         for attempt in range(1, _API_ATTEMPTS + 1):
             try:

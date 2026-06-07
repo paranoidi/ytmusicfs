@@ -1412,19 +1412,62 @@ class YouTubeMusicFS(Operations):
             self.last_access_results.pop(f"getattr:{path}", None)
 
     def mkdir(self, path, mode):
-        """Create a directory.
+        """Create a playlist (mkdir on /playlists/{name}).
 
         Args:
-            path: The directory path
-            mode: Directory permissions (unused)
+            path: The directory path for the new playlist.
+            mode: Directory permissions (unused).
 
         Returns:
-            0 on success
+            0 on success.
+
+        Raises:
+            OSError: EPERM if path is not under /playlists/,
+                     EIO if API call fails.
         """
         self.logger.debug(f"mkdir: {path}")
-        # For now, disallow creating directories anywhere
-        self.logger.warning(f"mkdir not supported: {path}")
-        raise OSError(errno.EPERM, "Directory creation not supported")
+
+        parts = path.strip("/").split("/")
+        if len(parts) != 2 or parts[0] != "playlists":
+            self.logger.warning(f"mkdir not permitted for {path}")
+            raise OSError(errno.EPERM, "Only /playlists/{name} can be created")
+
+        playlist_name = parts[1]
+
+        # Create via API
+        try:
+            result = self.client.create_playlist(playlist_name)
+        except Exception as exc:
+            self.logger.error(f"Failed to create playlist {playlist_name}: {exc}")
+            raise OSError(errno.EIO, str(exc)) from exc
+
+        playlist_id = result.get("id") if isinstance(result, dict) else None
+        if not isinstance(playlist_id, str):
+            self.logger.error(f"API returned no playlist ID for '{playlist_name}'")
+            raise OSError(errno.EIO, "No playlist ID returned")
+
+        # Add to in-memory playlist registry
+        sanitized_name = self.processor.sanitize_filename(playlist_name)
+        entry = {
+            "name": sanitized_name,
+            "id": playlist_id,
+            "type": "playlist",
+            "path": path,
+        }
+        self.fetcher.PLAYLIST_REGISTRY.append(entry)
+
+        # Force playlist registry refresh on next access so it persists
+        self.cache.delete(self.fetcher.PLAYLIST_REGISTRY_CACHE_KEY)
+        self.cache.set_refresh_metadata("playlist_registry", 0.0, "stale")
+
+        # Clear the parent /playlists listing cache so readdir picks up the new entry
+        self.cache.delete("/playlists_listing_with_attrs")
+        self.cache.directory_listings_cache.pop("/playlists", None)
+        with self.hot_metadata_lock:
+            self.hot_dir_entries.pop("/playlists", None)
+
+        self.logger.info(f"Created playlist {playlist_name} ({playlist_id})")
+        return 0
 
     def rmdir(self, path):
         """Delete a playlist directory (rmdir on /playlists/{name}).

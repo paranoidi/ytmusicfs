@@ -716,6 +716,68 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.assertEqual(self.fs.hot_video_ids_by_path[path], "new")
         self.assertEqual(self.fs.hot_attrs_by_path[path]["videoId"], "new")
 
+    def test_mkdir_album_rejected(self):
+        """mkdir raises EPERM for album paths."""
+        with self.assertRaises(OSError) as cm:
+            self.fs.mkdir("/albums/New Album", 0o755)
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.create_playlist.assert_not_called()
+
+    def test_mkdir_liked_songs_rejected(self):
+        """mkdir raises EPERM for liked songs."""
+        with self.assertRaises(OSError) as cm:
+            self.fs.mkdir("/liked_songs", 0o755)
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.create_playlist.assert_not_called()
+
+    def test_mkdir_root_rejected(self):
+        """mkdir raises EPERM for root."""
+        with self.assertRaises(OSError) as cm:
+            self.fs.mkdir("/", 0o755)
+        self.assertEqual(cm.exception.errno, errno.EPERM)
+        self.mock_client.create_playlist.assert_not_called()
+
+    def test_mkdir_success(self):
+        """Successful playlist creation via mkdir."""
+        path = "/playlists/New Mix"
+        self.mock_client.create_playlist.return_value = {
+            "id": "PL_NEW123",
+            "title": "New Mix",
+        }
+        self.mock_processor.sanitize_filename.side_effect = lambda x: x.replace(
+            " ", "_"
+        )
+        self.mock_fetcher.PLAYLIST_REGISTRY = []
+        self.mock_fetcher.PLAYLIST_REGISTRY_CACHE_KEY = "playlist_registry_entries"
+
+        result = self.fs.mkdir(path, 0o755)
+
+        self.assertEqual(result, 0)
+        self.mock_client.create_playlist.assert_called_once_with("New Mix")
+        # Verify registry entry added
+        self.assertEqual(len(self.mock_fetcher.PLAYLIST_REGISTRY), 1)
+        entry = self.mock_fetcher.PLAYLIST_REGISTRY[0]
+        self.assertEqual(entry["name"], "New_Mix")
+        self.assertEqual(entry["id"], "PL_NEW123")
+        self.assertEqual(entry["path"], path)
+        # Verify cache invalidated
+        self.mock_cache.delete.assert_any_call("playlist_registry_entries")
+        self.mock_cache.delete.assert_any_call("/playlists_listing_with_attrs")
+
+    def test_mkdir_api_error(self):
+        """mkdir raises EIO when API call fails."""
+        self.mock_client.create_playlist.side_effect = Exception("API error")
+        with self.assertRaises(OSError) as cm:
+            self.fs.mkdir("/playlists/New Mix", 0o755)
+        self.assertEqual(cm.exception.errno, errno.EIO)
+
+    def test_mkdir_no_id_returned(self):
+        """mkdir raises EIO when API returns no playlist ID."""
+        self.mock_client.create_playlist.return_value = {"title": "New Mix"}
+        with self.assertRaises(OSError) as cm:
+            self.fs.mkdir("/playlists/New Mix", 0o755)
+        self.assertEqual(cm.exception.errno, errno.EIO)
+
     def test_rmdir_album_rejected(self):
         """rmdir raises EPERM for album paths."""
         with self.assertRaises(OSError) as cm:

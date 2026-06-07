@@ -179,3 +179,54 @@ def test_delete_playlist_raises_after_persistent_failure():
 
     assert auth_adapter.delete_playlist.call_count == 3
     assert mock_sleep.call_count == 2
+
+
+def test_create_playlist_success():
+    auth_adapter = Mock()
+    auth_adapter.create_playlist.return_value = {"id": "PL_NEW", "title": "New Mix"}
+    client = YouTubeMusicClient(auth_adapter=auth_adapter)
+
+    result = client.create_playlist("New Mix")
+
+    assert result == {"id": "PL_NEW", "title": "New Mix"}
+    auth_adapter.create_playlist.assert_called_once_with("New Mix", "", "PRIVATE")
+
+
+def test_create_playlist_with_options():
+    auth_adapter = Mock()
+    client = YouTubeMusicClient(auth_adapter=auth_adapter)
+
+    client.create_playlist("My List", "My desc", "PUBLIC")
+
+    auth_adapter.create_playlist.assert_called_once_with("My List", "My desc", "PUBLIC")
+
+
+def test_create_playlist_retries_on_json_decode_error():
+    auth_adapter = Mock()
+    auth_adapter.create_playlist.side_effect = [
+        JSONDecodeError("Expecting value", "", 0),
+        {"id": "PL_NEW"},
+    ]
+    client = YouTubeMusicClient(auth_adapter=auth_adapter)
+
+    with patch("ytmusicfs.client.time.sleep") as mock_sleep:
+        result = client.create_playlist("New Mix")
+
+    assert result == {"id": "PL_NEW"}
+    assert auth_adapter.create_playlist.call_count == 2
+    mock_sleep.assert_called_once_with(1.0)
+
+
+def test_create_playlist_raises_after_persistent_failure():
+    auth_adapter = Mock()
+    auth_adapter.create_playlist.side_effect = JSONDecodeError("Expecting value", "", 0)
+    client = YouTubeMusicClient(auth_adapter=auth_adapter)
+
+    with (
+        patch("ytmusicfs.client.time.sleep") as mock_sleep,
+        pytest.raises(JSONDecodeError),
+    ):
+        client.create_playlist("New Mix")
+
+    assert auth_adapter.create_playlist.call_count == 3
+    assert mock_sleep.call_count == 2

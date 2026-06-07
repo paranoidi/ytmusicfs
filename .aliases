@@ -1,0 +1,3 @@
+[aliases]
+apply = "umount ~/Music/yt && ytmusicfs mount --mount-point ~/Music/yt --browser firefox"
+start = "ytmusicfs mount --mount-point ~/Music/yt --browser firefox"
