@@ -1507,3 +1507,44 @@ class CacheManager:
             self.logger.debug(
                 f"Updated attributes for {filename} in {parent_dir} database cache"
             )
+
+    def set_set_video_id(
+        self, playlist_id: str, video_id: str, set_video_id: str
+    ) -> None:
+        """Store a setVideoId mapping for a playlist track.
+
+        setVideoId is an opaque ID assigned by YouTube, required by
+        remove_playlist_items().  It is only present for user-owned
+        playlists and is valid as long as the track stays in the playlist.
+
+        Args:
+            playlist_id: The playlist ID
+            video_id: The YouTube video ID
+            set_video_id: The setVideoId opaque identifier
+        """
+        self.set(
+            f"set_video_id:{playlist_id}:{video_id}",
+            {
+                "videoId": video_id,
+                "setVideoId": set_video_id,
+                "playlistId": playlist_id,
+                "timestamp": time.time(),
+            },
+        )
+
+    def get_set_video_id(
+        self, playlist_id: str, video_id: str
+    ) -> str | None:
+        """Retrieve a cached setVideoId for a playlist track.
+
+        Args:
+            playlist_id: The playlist ID
+            video_id: The YouTube video ID
+
+        Returns:
+            The setVideoId string if found, None otherwise
+        """
+        data = self.get(f"set_video_id:{playlist_id}:{video_id}")
+        if isinstance(data, dict):
+            return data.get("setVideoId")
+        return None

@@ -1188,6 +1188,48 @@ class TestCacheManager(unittest.TestCase):
         self.assertFalse(real_cache.is_no_replacement("live3"))
         real_cache.close()
 
+    def test_set_set_video_id(self):
+        """set_set_video_id should store and retrieve a setVideoId mapping."""
+        with (
+            patch.object(CacheManager, "_load_valid_paths"),
+            patch.object(CacheManager, "_load_unavailable_tracks"),
+        ):
+            real_cache = CacheManager(
+                thread_manager=self.thread_manager,
+                cache_dir=self.temp_dir,
+                logger=self.logger,
+            )
+
+        playlist_id = "PL123"
+        video_id = "abc123def45"
+        set_video_id = "set_video_id_xyz789"
+
+        # Store the mapping
+        real_cache.set_set_video_id(playlist_id, video_id, set_video_id)
+
+        # Retrieve and verify
+        result = real_cache.get_set_video_id(playlist_id, video_id)
+        self.assertEqual(result, set_video_id)
+
+        real_cache.close()
+
+    def test_get_set_video_id_missing(self):
+        """get_set_video_id should return None for unknown keys."""
+        with (
+            patch.object(CacheManager, "_load_valid_paths"),
+            patch.object(CacheManager, "_load_unavailable_tracks"),
+        ):
+            real_cache = CacheManager(
+                thread_manager=self.thread_manager,
+                cache_dir=self.temp_dir,
+                logger=self.logger,
+            )
+
+        result = real_cache.get_set_video_id("PL_NONEXISTENT", "unknown_video")
+        self.assertIsNone(result)
+
+        real_cache.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -430,8 +430,53 @@ class ContentFetcher:
     def _fetch_playlist_tracks(
         self, playlist_id: str, limit: int
     ) -> list[dict[str, Any]]:
-        return self.yt_dlp_utils.extract_playlist_content(
+        tracks = self.yt_dlp_utils.extract_playlist_content(
             playlist_id, limit, self.browser
+        )
+        # Stash setVideoIds from ytmusicapi for mutation operations
+        self._stash_set_video_ids(playlist_id)
+        return tracks
+
+    def _stash_set_video_ids(self, playlist_id: str) -> None:
+        """Fetch setVideoIds via ytmusicapi and cache them.
+
+        setVideoId is an opaque ID required by remove_playlist_items().
+        yt-dlp flat extraction never sees it; only ytmusicapi's
+        get_playlist() returns it.  Non-owned playlists won't have
+        setVideoId in the response; this is expected and handled gracefully.
+
+        Args:
+            playlist_id: The playlist ID to fetch setVideoIds for
+        """
+        try:
+            result = self.client.get_playlist(playlist_id)
+        except Exception:
+            self.logger.warning(
+                "Failed to fetch playlist %s for setVideoId stash",
+                playlist_id,
+                exc_info=True,
+            )
+            return
+
+        tracks = result.get("tracks") if isinstance(result, dict) else None
+        if not isinstance(tracks, list):
+            self.logger.debug(
+                "No tracks in get_playlist response for %s", playlist_id
+            )
+            return
+
+        stashed = 0
+        for track in tracks:
+            if not isinstance(track, dict):
+                continue
+            video_id = track.get("videoId")
+            set_video_id = track.get("setVideoId")
+            if video_id and set_video_id:
+                self.cache.set_set_video_id(playlist_id, video_id, set_video_id)
+                stashed += 1
+
+        self.logger.debug(
+            "Stashed %d setVideoIds for playlist %s", stashed, playlist_id
         )
 
     @staticmethod

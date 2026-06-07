@@ -749,6 +749,95 @@ class TestContentFetcher(unittest.TestCase):
         mock_repairer_class.assert_called_once()
         self.assertFalse(mock_repairer_class.call_args.kwargs["sync_account"])
 
+    def test_stash_set_video_ids_caches_mapping(self):
+        """_stash_set_video_ids should cache setVideoId for each track."""
+        self.client.get_playlist.return_value = {
+            "title": "My Playlist",
+            "tracks": [
+                {
+                    "videoId": "vid1",
+                    "title": "Song 1",
+                    "setVideoId": "set_abc",
+                },
+                {
+                    "videoId": "vid2",
+                    "title": "Song 2",
+                    "setVideoId": "set_xyz",
+                },
+            ],
+        }
+
+        self.fetcher._stash_set_video_ids("PL123")
+
+        self.cache.set_set_video_id.assert_any_call("PL123", "vid1", "set_abc")
+        self.cache.set_set_video_id.assert_any_call("PL123", "vid2", "set_xyz")
+        self.assertEqual(self.cache.set_set_video_id.call_count, 2)
+
+    def test_stash_set_video_ids_skips_non_owned(self):
+        """_stash_set_video_ids should skip tracks without setVideoId."""
+        self.client.get_playlist.return_value = {
+            "title": "Non-Owned Playlist",
+            "tracks": [
+                {"videoId": "vid1", "title": "Song 1"},
+                {"videoId": "vid2", "title": "Song 2"},
+            ],
+        }
+
+        self.fetcher._stash_set_video_ids("PL456")
+
+        self.cache.set_set_video_id.assert_not_called()
+
+    def test_stash_set_video_ids_handles_empty_tracks(self):
+        """_stash_set_video_ids should handle playlists with no tracks."""
+        self.client.get_playlist.return_value = {
+            "title": "Empty Playlist",
+            "tracks": [],
+        }
+
+        self.fetcher._stash_set_video_ids("PL_EMPTY")
+
+        self.cache.set_set_video_id.assert_not_called()
+
+    def test_stash_set_video_ids_handles_api_error(self):
+        """_stash_set_video_ids should handle API errors gracefully."""
+        self.client.get_playlist.side_effect = Exception("API Error")
+
+        self.fetcher._stash_set_video_ids("PL_BROKEN")
+
+        self.cache.set_set_video_id.assert_not_called()
+
+    def test_stash_set_video_ids_handles_missing_tracks_key(self):
+        """_stash_set_video_ids should handle playlists without tracks key."""
+        self.client.get_playlist.return_value = {"title": "No Tracks Key"}
+
+        self.fetcher._stash_set_video_ids("PL_NO_TRACKS")
+
+        self.cache.set_set_video_id.assert_not_called()
+
+    def test_fetch_playlist_tracks_calls_stash(self):
+        """_fetch_playlist_tracks should call _stash_set_video_ids."""
+        self.client.get_playlist.return_value = {
+            "title": "Test",
+            "tracks": [
+                {
+                    "videoId": "vid1",
+                    "title": "Song 1",
+                    "setVideoId": "set_abc",
+                }
+            ],
+        }
+        self.yt_dlp_utils.extract_playlist_content.return_value = [
+            {"id": "vid1", "title": "Song 1", "uploader": "Artist 1", "duration": 180}
+        ]
+
+        result = self.fetcher._fetch_playlist_tracks("PL123", 100)
+
+        self.assertEqual(len(result), 1)
+        self.client.get_playlist.assert_called_once_with("PL123")
+        self.cache.set_set_video_id.assert_called_once_with(
+            "PL123", "vid1", "set_abc"
+        )
+
     def test_get_playlist_id_from_name(self):
         """Test retrieving playlist ID from its name."""
         # Configure mock state
