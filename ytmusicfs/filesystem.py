@@ -1637,8 +1637,13 @@ class YouTubeMusicFS(Operations):
             self._throttle_api_call()
             self.fetcher._stash_set_video_ids(playlist_id)
             set_video_id = self.cache.get_set_video_id(playlist_id, video_id)
+        if set_video_id is None:
+            self.logger.warning(
+                f"No setVideoId for {path} — playlist not user-owned or not cached"
+            )
+            raise FuseOSError(errno.EPERM)
 
-        # Execute removal via API with retries and fallback
+        # Execute removal via API with retries
         remove_ok = self._remove_with_retries(
             src_playlist_id=playlist_id,
             video_id=video_id,
@@ -1764,6 +1769,12 @@ class YouTubeMusicFS(Operations):
             self._throttle_api_call()
             self.fetcher._stash_set_video_ids(src_playlist_id)
             set_video_id = self.cache.get_set_video_id(src_playlist_id, video_id)
+        if set_video_id is None:
+            self.logger.warning(
+                f"No setVideoId for source track {old} — "
+                f"cannot remove from playlist {old_playlist_name}"
+            )
+            raise FuseOSError(errno.EPERM)
 
         self.logger.info(
             f"rename: moving {filename} from playlist {old_playlist_name} "
@@ -1832,73 +1843,45 @@ class YouTubeMusicFS(Operations):
         self,
         src_playlist_id: str,
         video_id: str,
-        set_video_id: str | None,
+        set_video_id: str,
         filename: str,
         playlist_name: str,
     ) -> bool:
-        """Remove a track from a playlist with retries and fallback.
+        """Remove a track from a playlist with retry and backoff.
 
-        Strategy:
-        1. If setVideoId is available, try remove with it (retry with backoff)
-        2. If setVideoId is unavailable, try remove without it (fallback for
-           YouTube videos that lack setVideoId in the API response)
+        setVideoId is required for user-owned playlists; callers must verify
+        it is available before calling this method.
 
         Args:
             src_playlist_id: Source playlist ID
             video_id: YouTube video ID to remove
-            set_video_id: Cached setVideoId (may be None)
+            set_video_id: setVideoId from cache (required)
             filename: Track filename (for logging)
             playlist_name: Source playlist display name (for logging)
 
         Returns:
-            True if remove succeeded, False if all attempts failed
+            True if remove succeeded, False after all retries exhausted
         """
-        # Attempt 1: try with setVideoId if available
-        if set_video_id is not None:
-            for attempt, delay in enumerate(self.REMOVE_RETRY_BACKOFF, 1):
-                self._throttle_api_call()
-                try:
-                    self.client.remove_playlist_items(
-                        src_playlist_id,
-                        [{"videoId": video_id, "setVideoId": set_video_id}],
+        for attempt, delay in enumerate(self.REMOVE_RETRY_BACKOFF, 1):
+            self._throttle_api_call()
+            try:
+                self.client.remove_playlist_items(
+                    src_playlist_id,
+                    [{"videoId": video_id, "setVideoId": set_video_id}],
+                )
+                return True
+            except Exception as exc:
+                if attempt < len(self.REMOVE_RETRY_BACKOFF):
+                    self.logger.warning(
+                        f"remove attempt {attempt} for {filename} from "
+                        f"{playlist_name} failed: {exc}; retrying in {delay}s"
                     )
-                    return True
-                except Exception as exc:
-                    if attempt < len(self.REMOVE_RETRY_BACKOFF):
-                        self.logger.warning(
-                            f"remove attempt {attempt} for {filename} from "
-                            f"{playlist_name} failed: {exc}; retrying in {delay}s"
-                        )
-                        time.sleep(delay)
-                    else:
-                        self.logger.warning(
-                            f"remove failed after {attempt} attempts for "
-                            f"{filename} from {playlist_name}: {exc}"
-                        )
-
-        # Attempt 2: try without setVideoId as fallback
-        self._throttle_api_call()
-        try:
-            self.client.remove_playlist_items(
-                src_playlist_id,
-                [{"videoId": video_id}],
-            )
-            self.logger.info(
-                f"remove succeeded for {filename} from {playlist_name} "
-                "(without setVideoId)"
-            )
-            return True
-        except Exception as exc:
-            if set_video_id is not None:
-                self.logger.error(
-                    f"remove failed for {filename} from {playlist_name} "
-                    f"(with and without setVideoId): {exc}"
-                )
-            else:
-                self.logger.warning(
-                    f"No setVideoId and remove without it failed for "
-                    f"{filename} from {playlist_name}: {exc}"
-                )
+                    time.sleep(delay)
+                else:
+                    self.logger.warning(
+                        f"remove failed after {attempt} attempts for "
+                        f"{filename} from {playlist_name}: {exc}"
+                    )
 
         return False
 

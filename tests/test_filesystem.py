@@ -899,22 +899,17 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.mock_client.remove_playlist_items.assert_not_called()
 
     def test_unlink_non_owned_playlist(self):
-        """Test that unlink falls back to remove without setVideoId when unavailable."""
+        """Test that unlink raises EPERM when setVideoId is missing after on-demand stash."""
         self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_123"
-        self.fs.hot_dir_entries["/playlists/My Mix"] = ["track.m4a"]
         with patch.object(
             YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
         ):
             self.mock_cache.get_set_video_id.return_value = None
-            self.mock_client.remove_playlist_items.return_value = {}
 
-            result = self.fs.unlink("/playlists/My Mix/track.m4a")
-
-        self.assertEqual(result, 0)
-        # remove called without setVideoId (fallback)
-        self.mock_client.remove_playlist_items.assert_called_once_with(
-            "PL_123", [{"videoId": "video_xyz"}]
-        )
+            with self.assertRaises(FuseOSError) as cm:
+                self.fs.unlink("/playlists/My Mix/track.m4a")
+            self.assertEqual(cm.exception.errno, errno.EPERM)
+            self.mock_client.remove_playlist_items.assert_not_called()
 
     def test_unlink_success(self):
         """Test successful track removal from a user-owned playlist."""
@@ -1044,7 +1039,7 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.mock_client.remove_playlist_items.assert_not_called()
 
     def test_rename_non_owned_source(self):
-        """rename falls back to remove without setVideoId when it's unavailable."""
+        """rename raises EPERM when setVideoId is missing after on-demand stash."""
         self.mock_fetcher.get_playlist_id_from_name.side_effect = ["PL_SRC", "PL_DST"]
         self.fs.hot_video_ids_by_path["/playlists/My Mix/track.m4a"] = "video_xyz"
 
@@ -1052,22 +1047,14 @@ class TestYouTubeMusicFS(unittest.TestCase):
             YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
         ):
             self.mock_cache.get_set_video_id.return_value = None
-            self.mock_client.add_playlist_items.return_value = {}
-            self.mock_client.remove_playlist_items.return_value = {}
 
-            result = self.fs.rename(
-                "/playlists/My Mix/track.m4a", "/playlists/Dest/track.m4a"
-            )
-
-        self.assertEqual(result, 0)
-        # add is called with video ID
-        self.mock_client.add_playlist_items.assert_called_once_with(
-            "PL_DST", ["video_xyz"]
-        )
-        # remove is called WITHOUT setVideoId (fallback since setVideoId unavailable)
-        self.mock_client.remove_playlist_items.assert_called_once_with(
-            "PL_SRC", [{"videoId": "video_xyz"}]
-        )
+            with self.assertRaises(FuseOSError) as cm:
+                self.fs.rename(
+                    "/playlists/My Mix/track.m4a", "/playlists/Dest/track.m4a"
+                )
+            self.assertEqual(cm.exception.errno, errno.EPERM)
+            self.mock_client.add_playlist_items.assert_not_called()
+            self.mock_client.remove_playlist_items.assert_not_called()
 
     def test_rename_add_fails_returns_eio(self):
         """rename raises EIO when the add API call fails."""
@@ -1105,7 +1092,7 @@ class TestYouTubeMusicFS(unittest.TestCase):
         ):
             self.mock_cache.get_set_video_id.return_value = "setVideo_abc"
             self.mock_client.add_playlist_items.return_value = {}
-            # Fail all 3 retries + fallback
+            # Fail all 3 retries
             self.mock_client.remove_playlist_items.side_effect = Exception(
                 "Remove failed"
             )
@@ -1116,20 +1103,15 @@ class TestYouTubeMusicFS(unittest.TestCase):
         self.mock_client.add_playlist_items.assert_called_once_with(
             "PL_DST", ["video_xyz"]
         )
-        # 3 retries with setVideoId + 1 fallback without = 4 calls
-        self.assertEqual(self.mock_client.remove_playlist_items.call_count, 4)
-        # Verify the setVideoId attempts
-        expected_with_set = call(
+        # 3 retries with setVideoId (no fallback)
+        self.assertEqual(self.mock_client.remove_playlist_items.call_count, 3)
+        expected = call(
             "PL_SRC", [{"videoId": "video_xyz", "setVideoId": "setVideo_abc"}]
         )
         self.mock_client.remove_playlist_items.assert_has_calls(
-            [expected_with_set, expected_with_set, expected_with_set]
+            [expected, expected, expected]
         )
-        # Verify the fallback without setVideoId
-        self.mock_client.remove_playlist_items.assert_has_calls(
-            [call("PL_SRC", [{"videoId": "video_xyz"}])]
-        )
-        self.fs.logger.error.assert_called()
+        self.fs.logger.warning.assert_called()
 
     def test_rename_cross_playlist_success(self):
         """Test successful cross-playlist rename (copy + delete)."""
