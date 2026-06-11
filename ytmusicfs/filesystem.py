@@ -48,6 +48,8 @@ class YouTubeMusicFS(Operations):
     PRECACHE_IDLE_SECONDS = 2.0
     PLAYLIST_PREFETCH_IDLE_SECONDS = 8.0
     PLAYLIST_PREFETCH_BACKOFF_SECONDS = 5
+    MIN_API_INTERVAL = 0.75  # Seconds between consecutive YouTube API calls to avoid throttling
+    REMOVE_RETRY_BACKOFF = [1.0, 2.0, 4.0]  # Retry delays for remove_playlist_items (seconds)
 
     def __init__(
         self,
@@ -133,6 +135,7 @@ class YouTubeMusicFS(Operations):
 
         # Store parameters for future reference
         self.request_cooldown = 1.0  # Default to 1 second cooldown
+        self.last_api_call_time = 0.0  # Timestamp of last YouTube API call for throttling
 
         # Debounce mechanism for repeated requests - use ThreadManager for locks
         self.last_access_time = {}  # {operation_path: last_access_time}
@@ -1625,28 +1628,27 @@ class YouTubeMusicFS(Operations):
             self.logger.error(f"Could not resolve video ID for {path}")
             raise FuseOSError(errno.ENOENT)
 
-        # Get setVideoId — must exist for user-owned playlists
+        # Get setVideoId — stash on demand if missing
         set_video_id = self.cache.get_set_video_id(playlist_id, video_id)
         if set_video_id is None:
             self.logger.info(
                 f"setVideoId not cached for {path}; attempting on-demand stash"
             )
+            self._throttle_api_call()
             self.fetcher._stash_set_video_ids(playlist_id)
             set_video_id = self.cache.get_set_video_id(playlist_id, video_id)
-        if set_video_id is None:
-            self.logger.warning(
-                f"No setVideoId for {path} — playlist not user-owned or not cached"
-            )
-            raise FuseOSError(errno.EPERM)
 
-        # Execute removal via API
-        try:
-            self.client.remove_playlist_items(
-                playlist_id, [{"videoId": video_id, "setVideoId": set_video_id}]
-            )
-        except Exception as exc:
-            self.logger.error(f"Failed to remove {path} from playlist: {exc}")
-            raise FuseOSError(errno.EIO) from exc
+        # Execute removal via API with retries and fallback
+        remove_ok = self._remove_with_retries(
+            src_playlist_id=playlist_id,
+            video_id=video_id,
+            set_video_id=set_video_id,
+            filename=filename,
+            playlist_name=playlist_name,
+        )
+        if not remove_ok:
+            self.logger.error(f"Failed to remove {path} from playlist after retries")
+            raise FuseOSError(errno.EIO)
 
         # Invalidate hot metadata
         self._invalidate_hot_paths([path])
@@ -1672,7 +1674,8 @@ class YouTubeMusicFS(Operations):
     def rename(self, old: str, new: str) -> int:
         """Move a track from one playlist to another (copy + delete).
 
-        Non-atomic: if add succeeds but remove fails, the track is duplicated.
+        Non-atomic: if add succeeds but the final remove fails after retries,
+        the track is duplicated.
 
         Args:
             old: Source path (/playlists/{src_name}/{file}.m4a)
@@ -1758,13 +1761,9 @@ class YouTubeMusicFS(Operations):
             self.logger.info(
                 f"setVideoId not cached for {old}; attempting on-demand stash"
             )
+            self._throttle_api_call()
             self.fetcher._stash_set_video_ids(src_playlist_id)
             set_video_id = self.cache.get_set_video_id(src_playlist_id, video_id)
-        if set_video_id is None:
-            self.logger.warning(
-                f"No setVideoId for {old} — source playlist not user-owned or not cached"
-            )
-            raise FuseOSError(errno.EPERM)
 
         self.logger.info(
             f"rename: moving {filename} from playlist {old_playlist_name} "
@@ -1774,33 +1773,26 @@ class YouTubeMusicFS(Operations):
         # ── Execution (copy + delete) ───────────────────────────────────────
 
         # Step 1: Add to destination
-        add_ok = False
+        self._throttle_api_call()
         try:
             self.client.add_playlist_items(dst_playlist_id, [video_id])
-            add_ok = True
         except Exception as exc:
             self.logger.error(
                 f"Failed to add {filename} to playlist {new_playlist_name}: {exc}"
             )
             raise FuseOSError(errno.EIO) from exc
 
-        # Step 2: Remove from source (only if add succeeded)
-        remove_ok = False
-        try:
-            self.client.remove_playlist_items(
-                src_playlist_id,
-                [{"videoId": video_id, "setVideoId": set_video_id}],
-            )
-            remove_ok = True
-        except Exception as exc:
-            self.logger.warning(
-                f"Track duplicated: added {filename} to {new_playlist_name} "
-                f"but failed to remove from {old_playlist_name}: {exc}"
-            )
+        # Step 2: Remove from source with retries and fallback
+        remove_ok = self._remove_with_retries(
+            src_playlist_id=src_playlist_id,
+            video_id=video_id,
+            set_video_id=set_video_id,
+            filename=filename,
+            playlist_name=old_playlist_name,
+        )
 
         # ── Cache invalidation ──────────────────────────────────────────────
-        # Only invalidate if remove succeeded (both operations complete)
-        if add_ok and remove_ok:
+        if remove_ok:
             src_parent = f"/playlists/{old_playlist_name}"
             dst_parent = f"/playlists/{new_playlist_name}"
 
@@ -1819,13 +1811,96 @@ class YouTubeMusicFS(Operations):
                 f"rename: successfully moved {filename} from {old_playlist_name} "
                 f"to {new_playlist_name}"
             )
-        elif add_ok and not remove_ok:
-            self.logger.info(
-                f"rename: added {filename} to {new_playlist_name} (remove from "
-                f"{old_playlist_name} failed — track duplicated)"
+        else:
+            self.logger.error(
+                f"rename: added {filename} to {new_playlist_name} but failed to "
+                f"remove from {old_playlist_name} after retries — track duplicated"
             )
 
         return 0
+
+    def _throttle_api_call(self) -> None:
+        """Enforce minimum interval between consecutive YouTube API calls."""
+        now = time.time()
+        elapsed = now - self.last_api_call_time
+        if elapsed < self.MIN_API_INTERVAL:
+            sleep_time = self.MIN_API_INTERVAL - elapsed
+            time.sleep(sleep_time)
+        self.last_api_call_time = time.time()
+
+    def _remove_with_retries(
+        self,
+        src_playlist_id: str,
+        video_id: str,
+        set_video_id: str | None,
+        filename: str,
+        playlist_name: str,
+    ) -> bool:
+        """Remove a track from a playlist with retries and fallback.
+
+        Strategy:
+        1. If setVideoId is available, try remove with it (retry with backoff)
+        2. If setVideoId is unavailable, try remove without it (fallback for
+           YouTube videos that lack setVideoId in the API response)
+
+        Args:
+            src_playlist_id: Source playlist ID
+            video_id: YouTube video ID to remove
+            set_video_id: Cached setVideoId (may be None)
+            filename: Track filename (for logging)
+            playlist_name: Source playlist display name (for logging)
+
+        Returns:
+            True if remove succeeded, False if all attempts failed
+        """
+        # Attempt 1: try with setVideoId if available
+        if set_video_id is not None:
+            for attempt, delay in enumerate(self.REMOVE_RETRY_BACKOFF, 1):
+                self._throttle_api_call()
+                try:
+                    self.client.remove_playlist_items(
+                        src_playlist_id,
+                        [{"videoId": video_id, "setVideoId": set_video_id}],
+                    )
+                    return True
+                except Exception as exc:
+                    if attempt < len(self.REMOVE_RETRY_BACKOFF):
+                        self.logger.warning(
+                            f"remove attempt {attempt} for {filename} from "
+                            f"{playlist_name} failed: {exc}; retrying in {delay}s"
+                        )
+                        time.sleep(delay)
+                    else:
+                        self.logger.warning(
+                            f"remove failed after {attempt} attempts for "
+                            f"{filename} from {playlist_name}: {exc}"
+                        )
+
+        # Attempt 2: try without setVideoId as fallback
+        self._throttle_api_call()
+        try:
+            self.client.remove_playlist_items(
+                src_playlist_id,
+                [{"videoId": video_id}],
+            )
+            self.logger.info(
+                f"remove succeeded for {filename} from {playlist_name} "
+                "(without setVideoId)"
+            )
+            return True
+        except Exception as exc:
+            if set_video_id is not None:
+                self.logger.error(
+                    f"remove failed for {filename} from {playlist_name} "
+                    f"(with and without setVideoId): {exc}"
+                )
+            else:
+                self.logger.warning(
+                    f"No setVideoId and remove without it failed for "
+                    f"{filename} from {playlist_name}: {exc}"
+                )
+
+        return False
 
     def init(self, path: str) -> None:
         """Start post-mount background work after FUSE daemonization."""
