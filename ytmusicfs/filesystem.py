@@ -1637,20 +1637,39 @@ class YouTubeMusicFS(Operations):
             self._throttle_api_call()
             self.fetcher._stash_set_video_ids(playlist_id)
             set_video_id = self.cache.get_set_video_id(playlist_id, video_id)
-        if set_video_id is None:
-            self.logger.warning(
-                f"No setVideoId for {path} — playlist not user-owned or not cached"
-            )
-            raise FuseOSError(errno.EPERM)
 
         # Execute removal via API with retries
-        remove_ok = self._remove_with_retries(
-            src_playlist_id=playlist_id,
-            video_id=video_id,
-            set_video_id=set_video_id,
-            filename=filename,
-            playlist_name=playlist_name,
-        )
+        if set_video_id is not None:
+            remove_ok = self._remove_with_retries(
+                src_playlist_id=playlist_id,
+                video_id=video_id,
+                set_video_id=set_video_id,
+                filename=filename,
+                playlist_name=playlist_name,
+            )
+        else:
+            # No setVideoId available — try remove without it (works for
+            # non-duplicated YouTube-video sourced tracks in user playlists).
+            self.logger.info(
+                f"No setVideoId for {path}; attempting remove without it"
+            )
+            self._throttle_api_call()
+            try:
+                self.client.remove_playlist_items(
+                    playlist_id,
+                    [{"videoId": video_id}],
+                )
+                self.logger.info(
+                    f"Remove succeeded for {path} (without setVideoId)"
+                )
+                remove_ok = True
+            except Exception as exc:
+                self.logger.error(
+                    f"Failed to remove {path} from playlist "
+                    f"(no setVideoId): {exc}"
+                )
+                remove_ok = False
+
         if not remove_ok:
             self.logger.error(f"Failed to remove {path} from playlist after retries")
             raise FuseOSError(errno.EIO)

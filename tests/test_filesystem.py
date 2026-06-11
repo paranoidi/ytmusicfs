@@ -898,18 +898,23 @@ class TestYouTubeMusicFS(unittest.TestCase):
         )
         self.mock_client.remove_playlist_items.assert_not_called()
 
-    def test_unlink_non_owned_playlist(self):
-        """Test that unlink raises EPERM when setVideoId is missing after on-demand stash."""
+    def test_unlink_no_set_video_id_fallback(self):
+        """unlink tries remove without setVideoId when it's unavailable."""
         self.mock_fetcher.get_playlist_id_from_name.return_value = "PL_123"
+        self.fs.hot_dir_entries["/playlists/My Mix"] = ["track.m4a"]
         with patch.object(
             YouTubeMusicFS, "_get_hot_video_id", return_value="video_xyz"
         ):
             self.mock_cache.get_set_video_id.return_value = None
+            self.mock_client.remove_playlist_items.return_value = {}
 
-            with self.assertRaises(FuseOSError) as cm:
-                self.fs.unlink("/playlists/My Mix/track.m4a")
-            self.assertEqual(cm.exception.errno, errno.EPERM)
-            self.mock_client.remove_playlist_items.assert_not_called()
+            result = self.fs.unlink("/playlists/My Mix/track.m4a")
+
+        self.assertEqual(result, 0)
+        # remove called without setVideoId (fallback)
+        self.mock_client.remove_playlist_items.assert_called_once_with(
+            "PL_123", [{"videoId": "video_xyz"}]
+        )
 
     def test_unlink_success(self):
         """Test successful track removal from a user-owned playlist."""
